@@ -7,3 +7,12 @@ export const users = mysqlTable('users', {
   password: varchar('password', { length: 255 }).notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
+
+export const tokens = mysqlTable('tokens', {
+  id: int('id').autoincrement().primaryKey(),
+  token: varchar('token', { length: 255 }).notNull().unique(),
+  userId: int('user_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});

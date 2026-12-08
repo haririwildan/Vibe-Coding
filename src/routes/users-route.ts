@@ -1,8 +1,15 @@
 import { Elysia, t } from 'elysia';
 import {
   EmailAlreadyExistsError,
+  InvalidCredentialsError,
+  loginUser,
   registerUser,
 } from '../services/users-service';
+
+const emailSchema = t.String({
+  minLength: 3,
+  pattern: '^[^\\s@]+@[^\\s@]+$',
+});
 
 export const usersRoute = new Elysia({ prefix: '/api/users' })
   .onError(({ code, set }) => {
@@ -37,7 +44,36 @@ export const usersRoute = new Elysia({ prefix: '/api/users' })
     {
       body: t.Object({
         name: t.String({ minLength: 1 }),
-        email: t.String({ minLength: 3, pattern: '^[^\\s@]+@[^\\s@]+$' }),
+        email: emailSchema,
+        password: t.String({ minLength: 1 }),
+      }),
+    },
+  )
+  .post(
+    '/login',
+    async ({ body, set }) => {
+      if (!body.password) {
+        set.status = 400;
+        return { error: 'Input tidak valid' };
+      }
+
+      try {
+        const token = await loginUser(body);
+        return { data: token };
+      } catch (error) {
+        if (error instanceof InvalidCredentialsError) {
+          set.status = 401;
+          return { error: error.message };
+        }
+
+        console.error('Failed to login user:', error);
+        set.status = 500;
+        return { error: 'Terjadi kesalahan pada server' };
+      }
+    },
+    {
+      body: t.Object({
+        email: emailSchema,
         password: t.String({ minLength: 1 }),
       }),
     },
