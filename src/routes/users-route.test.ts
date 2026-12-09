@@ -6,6 +6,7 @@ interface StoredUser {
   name: string;
   email: string;
   password: string;
+  createdAt: Date;
 }
 
 interface StoredToken {
@@ -17,7 +18,7 @@ interface StoredToken {
 const storedUsers: StoredUser[] = [];
 const storedTokens: StoredToken[] = [];
 
-function extractEmailParam(condition: unknown): string | undefined {
+function extractStringParam(condition: unknown): string | undefined {
   if (!condition || typeof condition !== 'object') {
     return undefined;
   }
@@ -41,25 +42,54 @@ function extractEmailParam(condition: unknown): string | undefined {
 mock.module('../db', () => ({
   checkDatabaseConnection: async () => ({ connected: true }),
   getDb: () => ({
-    select: () => ({
-      from: (table: unknown) => ({
-        where: (condition: unknown) => ({
-          limit: async () => {
-            if (table === users) {
-              const email = extractEmailParam(condition);
-              return email
-                ? storedUsers.filter((u) => u.email === email).slice(0, 1)
-                : [];
-            }
+    select: (fields: Record<string, unknown>) => ({
+      from: (table: unknown) => {
+        const findRows = async (condition: unknown) => {
+          const value = extractStringParam(condition);
+          let user: StoredUser | undefined;
+
+          if (table === users && value) {
+            user = storedUsers.find((storedUser) => storedUser.email === value);
+          } else if (table === tokens && value) {
+            const token = storedTokens.find(
+              (storedToken) => storedToken.token === value,
+            );
+            user = storedUsers.find(
+              (storedUser) => storedUser.id === token?.userId,
+            );
+          }
+
+          if (!user) {
             return [];
-          },
-        }),
-      }),
+          }
+
+          const result = Object.fromEntries(
+            Object.keys(fields).map((field) => [
+              field,
+              field === 'created_at'
+                ? user!.createdAt
+                : user![field as keyof StoredUser],
+            ]),
+          );
+          return [result];
+        };
+
+        return {
+          where: (condition: unknown) => ({
+            limit: () => findRows(condition),
+          }),
+          innerJoin: () => ({
+            where: (condition: unknown) => ({
+              limit: () => findRows(condition),
+            }),
+          }),
+        };
+      },
     }),
     insert: (table: unknown) => ({
       values: async (row: Record<string, unknown>) => {
         if (table === users) {
-          const userRow = row as Omit<StoredUser, 'id'>;
+          const userRow = row as Omit<StoredUser, 'id' | 'createdAt'>;
           if (storedUsers.some((u) => u.email === userRow.email)) {
             const err = new Error('Duplicate entry') as Error & {
               code: string;
@@ -69,7 +99,11 @@ mock.module('../db', () => ({
             err.errno = 1062;
             throw err;
           }
-          storedUsers.push({ id: storedUsers.length + 1, ...userRow });
+          storedUsers.push({
+            id: storedUsers.length + 1,
+            ...userRow,
+            createdAt: new Date(),
+          });
         } else if (table === tokens) {
           const tokenRow = row as Omit<StoredToken, 'id'>;
           storedTokens.push({ id: storedTokens.length + 1, ...tokenRow });
@@ -242,6 +276,83 @@ describe('POST /api/users/login', () => {
     });
   });
 
+});
+
+describe('GET /api/users/current', () => {
+  beforeEach(() => {
+    storedUsers.length = 0;
+    storedTokens.length = 0;
+  });
+
+  it('returns the authenticated user without their password', async () => {
+    await registerSampleUser();
+
+    const loginResponse = await app.handle(
+      new Request('http://localhost/api/users/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'wildan@localhost',
+          password: 'rahasia',
+        }),
+      }),
+    );
+    const { data: token } = (await loginResponse.json()) as { data: string };
+    const response = await app.handle(
+      new Request('http://localhost/api/users/current', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      data: Record<string, unknown>;
+    };
+    expect(body.data).toEqual({
+      id: 1,
+      name: 'Wildan',
+      email: 'wildan@localhost',
+      created_at: expect.any(String),
+    });
+    expect(body.data).not.toHaveProperty('password');
+  });
+
+  it('returns 401 when the authorization header is missing', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/users/current'),
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it.each(['Basic xyz', 'Bearer ', 'Bearer    '])(
+    'returns 401 for malformed authorization header: %s',
+    async (authorization) => {
+      const response = await app.handle(
+        new Request('http://localhost/api/users/current', {
+          headers: { Authorization: authorization },
+        }),
+      );
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Unauthorized' });
+    },
+  );
+
+  it('returns 401 when the token is not found', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/users/current', {
+        headers: { Authorization: 'Bearer invalid-token' },
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+});
+
+describe('POST /api/users/login validation', () => {
   it('returns 400 when login payload is invalid', async () => {
     const response = await app.handle(
       new Request('http://localhost/api/users/login', {
