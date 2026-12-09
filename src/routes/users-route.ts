@@ -2,8 +2,10 @@ import { Elysia, t } from 'elysia';
 import {
   EmailAlreadyExistsError,
   InvalidCredentialsError,
+  getCurrentUser,
   loginUser,
   registerUser,
+  UnauthorizedError,
 } from '../services/users-service';
 
 const emailSchema = t.String({
@@ -16,6 +18,30 @@ export const usersRoute = new Elysia({ prefix: '/api/users' })
     if (code === 'VALIDATION') {
       set.status = 400;
       return { error: 'Input tidak valid' };
+    }
+  })
+  .get('/current', async ({ request, set }) => {
+    const authorization = request.headers.get('authorization');
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim();
+
+    if (!token) {
+      set.status = 401;
+      return { error: 'Unauthorized' };
+    }
+
+    try {
+      const user = await getCurrentUser(token);
+      return { data: user };
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        set.status = 401;
+        return { error: error.message };
+      }
+
+      console.error('Failed to get current user:', error);
+      set.status = 500;
+      return { error: 'Terjadi kesalahan pada server' };
     }
   })
   .post(
