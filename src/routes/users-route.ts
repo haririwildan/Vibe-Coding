@@ -4,6 +4,7 @@ import {
   InvalidCredentialsError,
   getCurrentUser,
   loginUser,
+  logoutUser,
   registerUser,
   UnauthorizedError,
 } from '../services/users-service';
@@ -103,4 +104,28 @@ export const usersRoute = new Elysia({ prefix: '/api/users' })
         password: t.String({ minLength: 1 }),
       }),
     },
-  );
+  )
+  .delete('/logout', async ({ request, set }) => {
+    const authorization = request.headers.get('authorization');
+    const match = authorization?.match(/^Bearer\s+(.+)$/i);
+    const token = match?.[1]?.trim();
+
+    if (!token) {
+      set.status = 401;
+      return { error: 'Unauthorized' };
+    }
+
+    try {
+      await logoutUser(token);
+      return { data: 'OK' };
+    } catch (error) {
+      if (error instanceof UnauthorizedError) {
+        set.status = 401;
+        return { error: error.message };
+      }
+
+      console.error('Failed to logout user:', error);
+      set.status = 500;
+      return { error: 'Terjadi kesalahan pada server' };
+    }
+  });
