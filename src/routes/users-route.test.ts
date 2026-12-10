@@ -17,6 +17,7 @@ interface StoredToken {
 
 const storedUsers: StoredUser[] = [];
 const storedTokens: StoredToken[] = [];
+let shouldDeleteTokenFail = false;
 
 function extractStringParam(condition: unknown): string | undefined {
   if (!condition || typeof condition !== 'object') {
@@ -112,6 +113,10 @@ mock.module('../db', () => ({
     }),
     delete: (table: unknown) => ({
       where: async (condition: unknown) => {
+        if (shouldDeleteTokenFail) {
+          throw new Error('Database delete failed');
+        }
+
         const value = extractStringParam(condition);
         const tokenIndex =
           table === tokens && value
@@ -372,6 +377,7 @@ describe('DELETE /api/users/logout', () => {
   beforeEach(() => {
     storedUsers.length = 0;
     storedTokens.length = 0;
+    shouldDeleteTokenFail = false;
   });
 
   it('removes the active token and makes it unusable', async () => {
@@ -442,6 +448,22 @@ describe('DELETE /api/users/logout', () => {
 
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it('returns 500 when deleting the token fails unexpectedly', async () => {
+    shouldDeleteTokenFail = true;
+
+    const response = await app.handle(
+      new Request('http://localhost/api/users/logout', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer valid-token' },
+      }),
+    );
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: 'Terjadi kesalahan pada server',
+    });
   });
 });
 
