@@ -153,3 +153,19 @@ export async function getCurrentUser(token: string): Promise<CurrentUser> {
 
   return user;
 }
+
+export async function logoutUser(token: string): Promise<void> {
+  const normalizedToken = token.trim();
+  if (!normalizedToken) {
+    throw new UnauthorizedError();
+  }
+
+  const db = getDb();
+  const [result] = await db
+    .delete(tokens)
+    .where(eq(tokens.token, normalizedToken));
+
+  if (result.affectedRows === 0) {
+    throw new UnauthorizedError();
+  }
+}

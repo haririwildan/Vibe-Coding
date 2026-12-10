@@ -17,6 +17,7 @@ interface StoredToken {
 
 const storedUsers: StoredUser[] = [];
 const storedTokens: StoredToken[] = [];
+let shouldDeleteTokenFail = false;
 
 function extractStringParam(condition: unknown): string | undefined {
   if (!condition || typeof condition !== 'object') {
@@ -108,6 +109,26 @@ mock.module('../db', () => ({
           const tokenRow = row as Omit<StoredToken, 'id'>;
           storedTokens.push({ id: storedTokens.length + 1, ...tokenRow });
         }
+      },
+    }),
+    delete: (table: unknown) => ({
+      where: async (condition: unknown) => {
+        if (shouldDeleteTokenFail) {
+          throw new Error('Database delete failed');
+        }
+
+        const value = extractStringParam(condition);
+        const tokenIndex =
+          table === tokens && value
+            ? storedTokens.findIndex((storedToken) => storedToken.token === value)
+            : -1;
+
+        if (tokenIndex === -1) {
+          return [{ affectedRows: 0 }, []];
+        }
+
+        storedTokens.splice(tokenIndex, 1);
+        return [{ affectedRows: 1 }, []];
       },
     }),
   }),
@@ -349,6 +370,100 @@ describe('GET /api/users/current', () => {
 
     expect(response.status).toBe(401);
     expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+});
+
+describe('DELETE /api/users/logout', () => {
+  beforeEach(() => {
+    storedUsers.length = 0;
+    storedTokens.length = 0;
+    shouldDeleteTokenFail = false;
+  });
+
+  it('removes the active token and makes it unusable', async () => {
+    await registerSampleUser();
+    const loginResponse = await app.handle(
+      new Request('http://localhost/api/users/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: 'wildan@localhost',
+          password: 'rahasia',
+        }),
+      }),
+    );
+    const { data: token } = (await loginResponse.json()) as { data: string };
+
+    const response = await app.handle(
+      new Request('http://localhost/api/users/logout', {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ data: 'OK' });
+    expect(storedTokens).toHaveLength(0);
+
+    const currentResponse = await app.handle(
+      new Request('http://localhost/api/users/current', {
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    );
+    expect(currentResponse.status).toBe(401);
+    expect(await currentResponse.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it('returns 401 when the authorization header is missing', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/users/logout', { method: 'DELETE' }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it.each(['Basic xyz', 'Bearer ', 'Bearer    '])(
+    'returns 401 for malformed authorization header: %s',
+    async (authorization) => {
+      const response = await app.handle(
+        new Request('http://localhost/api/users/logout', {
+          method: 'DELETE',
+          headers: { Authorization: authorization },
+        }),
+      );
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual({ error: 'Unauthorized' });
+    },
+  );
+
+  it('returns 401 when the token is not found', async () => {
+    const response = await app.handle(
+      new Request('http://localhost/api/users/logout', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer invalid-token' },
+      }),
+    );
+
+    expect(response.status).toBe(401);
+    expect(await response.json()).toEqual({ error: 'Unauthorized' });
+  });
+
+  it('returns 500 when deleting the token fails unexpectedly', async () => {
+    shouldDeleteTokenFail = true;
+
+    const response = await app.handle(
+      new Request('http://localhost/api/users/logout', {
+        method: 'DELETE',
+        headers: { Authorization: 'Bearer valid-token' },
+      }),
+    );
+
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({
+      error: 'Terjadi kesalahan pada server',
+    });
   });
 });
 
