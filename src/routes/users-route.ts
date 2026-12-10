@@ -14,6 +14,12 @@ const emailSchema = t.String({
   pattern: '^[^\\s@]+@[^\\s@]+$',
 });
 
+function getBearerToken(request: Request): string | undefined {
+  const authorization = request.headers.get('authorization');
+  const match = authorization?.match(/^Bearer\s+(.+)$/i);
+  return match?.[1]?.trim() || undefined;
+}
+
 export const usersRoute = new Elysia({ prefix: '/api/users' })
   .onError(({ code, set }) => {
     if (code === 'VALIDATION') {
@@ -22,9 +28,7 @@ export const usersRoute = new Elysia({ prefix: '/api/users' })
     }
   })
   .get('/current', async ({ request, set }) => {
-    const authorization = request.headers.get('authorization');
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const token = match?.[1]?.trim();
+    const token = getBearerToken(request);
 
     if (!token) {
       set.status = 401;
@@ -106,9 +110,7 @@ export const usersRoute = new Elysia({ prefix: '/api/users' })
     },
   )
   .delete('/logout', async ({ request, set }) => {
-    const authorization = request.headers.get('authorization');
-    const match = authorization?.match(/^Bearer\s+(.+)$/i);
-    const token = match?.[1]?.trim();
+    const token = getBearerToken(request);
 
     if (!token) {
       set.status = 401;
