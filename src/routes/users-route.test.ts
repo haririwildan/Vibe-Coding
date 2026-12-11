@@ -139,14 +139,17 @@ const { app } = await import('../index');
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-async function registerSampleUser() {
+async function registerSampleUser(
+  name = 'Wildan',
+  email = 'wildan@localhost',
+) {
   return app.handle(
     new Request('http://localhost/api/users', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        name: 'Wildan',
-        email: 'wildan@localhost',
+        name,
+        email,
         password: 'rahasia',
       }),
     }),
@@ -171,6 +174,29 @@ describe('POST /api/users', () => {
       await Bun.password.verify('rahasia', storedUsers[0]!.password),
     ).toBe(true);
   });
+
+  it('registers a user with a 255-character name', async () => {
+    const name = 'N'.repeat(255);
+    const response = await registerSampleUser(name, 'long-name@localhost');
+
+    expect(response.status).toBe(201);
+    expect(storedUsers).toHaveLength(1);
+    expect(storedUsers[0]?.name).toBe(name);
+  });
+
+  it.each([256, 300])(
+    'returns 400 and does not register a user when name has %i characters',
+    async (length) => {
+      const response = await registerSampleUser(
+        'N'.repeat(length),
+        `long-name-${length}@localhost`,
+      );
+
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: 'Input tidak valid' });
+      expect(storedUsers).toHaveLength(0);
+    },
+  );
 
   it('returns error when email is already registered', async () => {
     await registerSampleUser();
